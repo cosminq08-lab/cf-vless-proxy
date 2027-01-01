@@ -1,0 +1,47 @@
+name: Auto Deploy Cloudflare Pages VLESS
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate UUID if not set
+        id: gen_uuid
+        run: |
+          if [ -z "${{ secrets.VLESS_UUID }}" ]; then
+            UUID=$(cat /proc/sys/kernel/random/uuid)
+          else
+            UUID="${{ secrets.VLESS_UUID }}"
+          fi
+          echo "uuid=$UUID" >> $GITHUB_OUTPUT
+          echo "VLESS_UUID=$UUID"
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CF_API_TOKEN }}
+          accountId: ${{ secrets.CF_ACCOUNT_ID }}
+          command: pages deploy . --project-name=${{ secrets.CF_PROJECT_NAME }} --branch=main
+
+      - name: Sync UUID to Cloudflare Pages env (optional via API)
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_PROJECT_NAME: ${{ secrets.CF_PROJECT_NAME }}
+          NEW_UUID: ${{ steps.gen_uuid.outputs.uuid }}
+        run: |
+          if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_ACCOUNT_ID" ] && [ -n "$CF_PROJECT_NAME" ]; then
+            curl -s -X PATCH "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/pages/projects/${CF_PROJECT_NAME}" \
+              -H "Authorization: Bearer ${CF_API_TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data "{\"deployment_configs\":{\"production\":{\"env_vars\":{\"UUID\":{\"value\":\"${NEW_UUID}\",\"type\":\"secret_text\"}}}}}" > /dev/null || true
+          fi
