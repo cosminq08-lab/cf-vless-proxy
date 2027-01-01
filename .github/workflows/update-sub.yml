@@ -1,0 +1,51 @@
+name: Update Cloudflare Clean IP Subscription
+
+on:
+  schedule:
+    - cron: '0 */6 * * *' # Her 6 sagatdan bir gezek awtomatiki işleýär
+  workflow_dispatch: # GitHub-dan el bilen hem işledip bolýar
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate subscription with Clean IPs
+        env:
+          WORKER_DOMAIN: "cf-vless-proxy.csecurity880.workers.dev"
+          UUID: "c9b67d63-4801-4a04-8496-3912c569be27"
+        run: |
+          # Açyk çeşmeden Cloudflare IP-lerini alýar (diňe iň gowy 10 sanysyny)
+          IPS=$(curl -s https://raw.githubusercontent.com/ircfspace/cf-ip-scanner/main/ipv4.txt | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -n 10)
+          
+          # Eger çeşme elýeterli bolmasa, ätiýaçlyk Cloudflare IP-leri ulanýar
+          if [ -z "$IPS" ]; then
+            IPS="104.16.132.229
+          104.16.133.229
+          172.64.150.1
+          104.18.2.1
+          104.19.152.1"
+          fi
+
+          > links.txt
+          i=1
+          for IP in $IPS; do
+            echo "vless://${UUID}@${IP}:443?encryption=none&security=tls&sni=${WORKER_DOMAIN}&type=ws&host=${WORKER_DOMAIN}&path=%2F%3Fed%3D2048#CF-Clean-${i}" >> links.txt
+            i=$((i+1))
+          done
+
+          # Base64 formatyna öwürýär (Happ we ähli klientler üçin standart)
+          base64 -w 0 links.txt > sub.txt
+          rm links.txt
+
+      - name: Commit and push updated subscription
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add sub.txt
+          git diff --cached --quiet || (git commit -m "chore: update clean IP subscription" && git push)
